@@ -14,10 +14,10 @@ import path from "node:path";
 export const VEC_DIMENSIONS = 1024;
 
 /**
- * v11 is the canonical-media generation. Earlier populated libraries are
+ * v12 adds export media metadata and content search. Earlier populated libraries are
  * intentionally unsupported: delete the database and start with a fresh import.
  */
-export const SCHEMA_VERSION = 11;
+export const SCHEMA_VERSION = 12;
 
 const SQLITE_MIGRATIONS_FOLDER = path.join(
   process.cwd(),
@@ -83,7 +83,7 @@ export function assertDatabaseGenerationSupported(
     throw new DatabaseSchemaError(
       "generation_break",
       `Unsupported SQLite schema version ${version}. ` +
-        `Schema v11 requires a fresh database; delete the configured SQLite file and re-import.`,
+        `Schema v12 requires a fresh database; delete the configured SQLite file and re-import.`,
     );
   }
 
@@ -94,7 +94,7 @@ export function assertDatabaseGenerationSupported(
     throw new DatabaseSchemaError(
       "generation_break",
       "Unstamped non-empty SQLite database detected. " +
-        "Schema v11 does not upgrade legacy databases; delete the configured SQLite file and re-import.",
+        "Schema v12 does not upgrade legacy databases; delete the configured SQLite file and re-import.",
     );
   }
 }
@@ -115,7 +115,7 @@ function appliedMigrationCount(sqlite: Database.Database): number {
 
 /**
  * Apply pending plain-table migrations, then ensure engine-specific search
- * objects. Safe to call repeatedly for a v11 database.
+ * objects. Safe to call repeatedly for a v12 database.
  */
 export function ensureDatabaseSchema(
   sqlite: Database.Database,
@@ -151,6 +151,15 @@ export const SAVED_ITEMS_FTS_CREATE_SQL = `CREATE VIRTUAL TABLE saved_items_fts 
   media_key,
   media_type,
   collections,
+  author_name,
+  author_name_romanized,
+  brand_partners,
+  caption,
+  caption_translated,
+  title,
+  title_translated,
+  hashtags,
+  hashtags_translated,
   tokenize = '${FTS_TOKENIZE}'
 )`;
 
@@ -161,6 +170,15 @@ export const LIKED_ITEMS_FTS_CREATE_SQL = `CREATE VIRTUAL TABLE liked_items_fts 
   media_key,
   media_type,
   source,
+  author_name,
+  author_name_romanized,
+  brand_partners,
+  caption,
+  caption_translated,
+  title,
+  title_translated,
+  hashtags,
+  hashtags_translated,
   tokenize = '${FTS_TOKENIZE}'
 )`;
 

@@ -37,6 +37,8 @@ const POSTGRES_RESET_TABLES = [
   "media_embeddings",
   "saved_items_search",
   "liked_items_search",
+  "media_brand_partners",
+  "media_hashtags",
   "import_schemas",
   "item_collections",
   "import_jobs",
@@ -108,6 +110,70 @@ async function seedCatalog(storage: Storage) {
     saveIds: saves.changedIds,
     likeIds: likes.changedIds,
   };
+}
+
+async function seedExportFields(storage: Storage) {
+  const imported = await storage.catalog.createImport({
+    filename: "export-fields.json",
+    contentHash: "export-fields-hash",
+    status: "completed",
+    itemsFound: 4,
+    notes: "schema-12",
+  });
+  const saves = await storage.catalog.applyParsedItems(imported.id, [
+    {
+      mediaKey: "NoodlePost",
+      href: "https://www.instagram.com/p/NoodlePost/",
+      shortcode: "NoodlePost",
+      mediaType: "post",
+      authorUsername: "chef.lee",
+      fbid: "17920376850408382",
+      authorName: "李宏毅",
+      authorUrl: "https://example.com/lee",
+      sponsored: true,
+      caption: "Homemade noodles tonight",
+      title: "Sunday cook",
+      brandPartners: [
+        {
+          username: "soybrand",
+          name: "Soy Co",
+          url: "https://soy.example",
+          ordinal: 0,
+        },
+      ],
+      hashtags: [{ name: "noodles", ordinal: 0 }],
+      savedAt: new Date("2026-01-05T00:00:00.000Z"),
+      collections: ["Recipes"],
+    },
+    {
+      mediaKey: "SparsePost",
+      href: "https://www.instagram.com/p/SparsePost/",
+      shortcode: "SparsePost",
+      mediaType: "post",
+      authorUsername: "dana",
+      savedAt: new Date("2026-01-06T00:00:00.000Z"),
+      collections: [],
+    },
+    {
+      mediaKey: "NullFbidOne",
+      href: "https://www.instagram.com/p/NullFbidOne/",
+      shortcode: "NullFbidOne",
+      mediaType: "post",
+      authorUsername: "erin",
+      savedAt: new Date("2026-01-07T00:00:00.000Z"),
+      collections: [],
+    },
+    {
+      mediaKey: "NullFbidTwo",
+      href: "https://www.instagram.com/p/NullFbidTwo/",
+      shortcode: "NullFbidTwo",
+      mediaType: "post",
+      authorUsername: "erin",
+      savedAt: new Date("2026-01-08T00:00:00.000Z"),
+      collections: [],
+    },
+  ]);
+  return { importId: imported.id, saveIds: saves.changedIds };
 }
 
 function registerStorageContracts(backend: ContractBackend) {
@@ -201,6 +267,156 @@ function registerStorageContracts(backend: ContractBackend) {
         likesDeleted: 1,
       });
       expect((await storage.catalog.getStats()).totalItems).toBe(0);
+    });
+
+    it("catalog: persists SCHEMA 12 export fields, fill-if-empty, unique-null fbid, and FTS", async () => {
+      const { storage } = context;
+      const seeded = await seedExportFields(storage);
+
+      const listed = await storage.catalog.listSaves({
+        page: 1,
+        pageSize: 10,
+      });
+      const byKey = new Map(listed.items.map((item) => [item.mediaKey, item]));
+      const noodle = byKey.get("NoodlePost");
+      expect(noodle).toMatchObject({
+        fbid: "17920376850408382",
+        caption: "Homemade noodles tonight",
+        title: "Sunday cook",
+        sponsored: true,
+        authorName: "李宏毅",
+        authorUrl: "https://example.com/lee",
+      });
+      expect(noodle?.brandPartners).toEqual([
+        {
+          username: "soybrand",
+          name: "Soy Co",
+          url: "https://soy.example",
+          nameRomanized: null,
+          ordinal: 0,
+        },
+      ]);
+      expect(noodle?.hashtags).toEqual([{ name: "noodles", ordinal: 0 }]);
+
+      expect(byKey.get("NullFbidOne")?.fbid).toBeNull();
+      expect(byKey.get("NullFbidTwo")?.fbid).toBeNull();
+
+      await storage.catalog.applyParsedItems(seeded.importId, [
+        {
+          mediaKey: "NoodlePost",
+          href: "https://www.instagram.com/p/NoodlePost/",
+          shortcode: "NoodlePost",
+          mediaType: "post",
+          authorUsername: "chef.lee",
+          fbid: "   ",
+          authorName: null,
+          authorUrl: "",
+          sponsored: false,
+          caption: null,
+          title: "  ",
+          brandPartners: [],
+          hashtags: [],
+          savedAt: new Date("2026-01-05T00:00:00.000Z"),
+          collections: ["Recipes"],
+        },
+        {
+          mediaKey: "SparsePost",
+          href: "https://www.instagram.com/p/SparsePost/",
+          shortcode: "SparsePost",
+          mediaType: "post",
+          authorUsername: "dana",
+          fbid: "11111111111111111",
+          authorName: "Dana Name",
+          authorUrl: "https://example.com/dana",
+          caption: "later caption",
+          title: "later title",
+          brandPartners: [
+            {
+              username: "laterbrand",
+              name: "Later Co",
+              url: "https://later.example",
+              ordinal: 0,
+            },
+          ],
+          hashtags: [{ name: "laterhash", ordinal: 0 }],
+          savedAt: new Date("2026-01-06T00:00:00.000Z"),
+          collections: [],
+        },
+        {
+          mediaKey: "SparsePost",
+          href: "https://www.instagram.com/p/SparsePost/",
+          shortcode: "SparsePost",
+          mediaType: "post",
+          authorUsername: "dana",
+          fbid: "17920376850408382",
+          savedAt: new Date("2026-01-06T00:00:00.000Z"),
+          collections: [],
+        },
+      ]);
+
+      const afterMerge = await storage.catalog.listSaves({
+        page: 1,
+        pageSize: 10,
+      });
+      const merged = new Map(
+        afterMerge.items.map((item) => [item.mediaKey, item]),
+      );
+      expect(merged.get("NoodlePost")).toMatchObject({
+        fbid: "17920376850408382",
+        caption: "Homemade noodles tonight",
+        title: "Sunday cook",
+        sponsored: true,
+        authorName: "李宏毅",
+        authorUrl: "https://example.com/lee",
+      });
+      expect(merged.get("NoodlePost")?.brandPartners).toEqual([
+        {
+          username: "soybrand",
+          name: "Soy Co",
+          url: "https://soy.example",
+          nameRomanized: null,
+          ordinal: 0,
+        },
+      ]);
+      expect(merged.get("NoodlePost")?.hashtags).toEqual([
+        { name: "noodles", ordinal: 0 },
+      ]);
+      expect(merged.get("SparsePost")).toMatchObject({
+        fbid: "11111111111111111",
+        caption: "later caption",
+        title: "later title",
+        sponsored: true,
+        authorName: "Dana Name",
+        authorUrl: "https://example.com/dana",
+      });
+      expect(merged.get("SparsePost")?.brandPartners).toEqual([
+        {
+          username: "laterbrand",
+          name: "Later Co",
+          url: "https://later.example",
+          nameRomanized: null,
+          ordinal: 0,
+        },
+      ]);
+      expect(merged.get("SparsePost")?.fbid).toBe("11111111111111111");
+
+      const noodleId = noodle?.id;
+      expect(noodleId).toBeDefined();
+      const captionHits = await storage.search.searchFts(
+        "saves",
+        "homemade",
+        10,
+      );
+      const hashtagHits = await storage.search.searchFts("saves", "noodles", 10);
+      const partnerHits = await storage.search.searchFts(
+        "saves",
+        "soybrand",
+        10,
+      );
+      expect(captionHits.degraded).toBe(false);
+      expect(captionHits.hits.map((hit) => hit.id)).toContain(noodleId);
+      expect(hashtagHits.hits.map((hit) => hit.id)).toContain(noodleId);
+      expect(partnerHits.hits.map((hit) => hit.id)).toContain(noodleId);
     });
 
     it("search: keeps FTS and normalized vector ranking equivalent", async () => {
@@ -453,7 +669,13 @@ let postgresSkipReason =
 
 if (postgresUrl) {
   try {
-    postgresPool = await createPostgresPool(postgresUrl);
+    const postgresSchema =
+      process.env.INSTAGRAM_SAVES_PG_SCHEMA?.trim() ||
+      "instagram_saves_contracts";
+    postgresPool = await createPostgresPool(postgresUrl, {
+      postgresSchema,
+      trackLibraryStatus: false,
+    });
   } catch (error) {
     postgresSkipReason =
       "PostgreSQL is unavailable; skipping storage contracts: " +

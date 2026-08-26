@@ -1,4 +1,4 @@
-import { eq } from "drizzle-orm";
+import { and, eq, ne } from "drizzle-orm";
 import { getDb, getSqlite, schema } from "../db";
 import { IMPORT_WRITE_BATCH_SIZE } from "../import-limits";
 import type { ParsedLikedItem, ParsedSavedItem } from "../parse-export";
@@ -7,7 +7,148 @@ import type { FileSchemaCatalogEntry } from "../json-schema-infer";
 import { emitProgress, throwIfCancelled, yieldToEventLoop } from "./progress";
 import type { ImportRunOptions } from "./types";
 
-const { media, saved, itemCollections, importSchemas, liked } = schema;
+const {
+  media,
+  saved,
+  itemCollections,
+  importSchemas,
+  liked,
+  mediaBrandPartners,
+  mediaHashtags,
+} = schema;
+
+type DbTx = Parameters<Parameters<ReturnType<typeof getDb>["transaction"]>[0]>[0];
+
+type MediaContentItem = {
+  fbid?: string | null;
+  authorName?: string | null;
+  authorUrl?: string | null;
+  sponsored?: boolean;
+  caption?: string | null;
+  title?: string | null;
+  brandPartners?: Array<{
+    username: string;
+    name: string | null;
+    url: string | null;
+    ordinal: number;
+  }>;
+  hashtags?: Array<{ name: string; ordinal: number }>;
+};
+
+function fillText(
+  incoming: string | null | undefined,
+  current: string | null | undefined,
+): string | null {
+  return incoming?.trim() ? incoming.trim() : (current ?? null);
+}
+
+function persistMediaContent(
+  tx: DbTx,
+  mediaId: number,
+  item: MediaContentItem,
+  current: {
+    fbid: string | null;
+    authorName: string | null;
+    authorUrl: string | null;
+    sponsored: boolean;
+    caption: string | null;
+    title: string | null;
+  },
+) {
+  let nextFbid = fillText(item.fbid, current.fbid);
+  if (nextFbid) {
+    const taken = tx
+      .select({ id: media.id })
+      .from(media)
+      .where(and(eq(media.fbid, nextFbid), ne(media.id, mediaId)))
+      .get();
+    if (taken) nextFbid = current.fbid;
+  }
+  const partners = item.brandPartners ?? [];
+  const hashtags = item.hashtags ?? [];
+  if (partners.length > 0) {
+    tx.delete(mediaBrandPartners)
+      .where(eq(mediaBrandPartners.mediaId, mediaId))
+      .run();
+    for (const partner of partners) {
+      tx.insert(mediaBrandPartners)
+        .values({
+          mediaId,
+          username: partner.username,
+          name: partner.name,
+          url: partner.url,
+          ordinal: partner.ordinal,
+        })
+        .onConflictDoUpdate({
+          target: [mediaBrandPartners.mediaId, mediaBrandPartners.username],
+          set: {
+            name: partner.name,
+            url: partner.url,
+            ordinal: partner.ordinal,
+          },
+        })
+        .run();
+    }
+  }
+  if (hashtags.length > 0) {
+    tx.delete(mediaHashtags).where(eq(mediaHashtags.mediaId, mediaId)).run();
+    for (const tag of hashtags) {
+      tx.insert(mediaHashtags)
+        .values({
+          mediaId,
+          name: tag.name,
+          ordinal: tag.ordinal,
+        })
+        .onConflictDoUpdate({
+          target: [mediaHashtags.mediaId, mediaHashtags.name],
+          set: { ordinal: tag.ordinal },
+        })
+        .run();
+    }
+  }
+  const partnerCount = tx
+    .select()
+    .from(mediaBrandPartners)
+    .where(eq(mediaBrandPartners.mediaId, mediaId))
+    .all().length;
+  const sponsored = Boolean(item.sponsored) || partnerCount > 0 || current.sponsored;
+  tx.update(media)
+    .set({
+      fbid: nextFbid,
+      authorName: fillText(item.authorName, current.authorName),
+      authorUrl: fillText(item.authorUrl, current.authorUrl),
+      caption: fillText(item.caption, current.caption),
+      title: fillText(item.title, current.title),
+      sponsored,
+      updatedAt: new Date(),
+    })
+    .where(eq(media.id, mediaId))
+    .run();
+  const row = tx.select().from(media).where(eq(media.id, mediaId)).get()!;
+  const partnerRows = tx
+    .select()
+    .from(mediaBrandPartners)
+    .where(eq(mediaBrandPartners.mediaId, mediaId))
+    .all();
+  const tagRows = tx
+    .select()
+    .from(mediaHashtags)
+    .where(eq(mediaHashtags.mediaId, mediaId))
+    .all();
+  return {
+    authorName: row.authorName,
+    authorNameRomanized: row.authorNameRomanized,
+    caption: row.caption,
+    captionTranslated: row.captionTranslated,
+    title: row.title,
+    titleTranslated: row.titleTranslated,
+    brandPartners: partnerRows.map((partner) => partner.username),
+    hashtags: tagRows.map((tag) => tag.name),
+    hashtagsTranslated: tagRows
+      .map((tag) => tag.nameTranslated)
+      .filter((value): value is string => Boolean(value)),
+  };
+}
 
 export function persistImportSchemas(
   importId: number,
@@ -33,8 +174,6 @@ export function persistImportSchemas(
   }
 }
 
-type DbTx = Parameters<Parameters<ReturnType<typeof getDb>["transaction"]>[0]>[0];
-
 function applyOneParsedItem(tx: DbTx, importId: number, item: ParsedSavedItem) {
   const sqlite = getSqlite();
   const existingMedia = tx
@@ -52,6 +191,12 @@ function applyOneParsedItem(tx: DbTx, importId: number, item: ParsedSavedItem) {
         shortcode: item.shortcode,
         mediaType: item.mediaType,
         authorUsername: item.authorUsername,
+        fbid: item.fbid ?? null,
+        authorName: item.authorName ?? null,
+        authorUrl: item.authorUrl ?? null,
+        caption: item.caption ?? null,
+        title: item.title ?? null,
+        sponsored: Boolean(item.sponsored) || (item.brandPartners?.length ?? 0) > 0,
       })
       .returning({ id: media.id })
       .get().id;
@@ -63,6 +208,12 @@ function applyOneParsedItem(tx: DbTx, importId: number, item: ParsedSavedItem) {
     shortcode: item.shortcode,
     mediaType: item.mediaType,
     authorUsername: item.authorUsername,
+    fbid: item.fbid ?? null,
+    authorName: item.authorName ?? null,
+    authorUrl: item.authorUrl ?? null,
+    sponsored: Boolean(item.sponsored),
+    caption: item.caption ?? null,
+    title: item.title ?? null,
   };
   const shouldUpdateAuthor =
     !!item.authorUsername &&
@@ -125,12 +276,21 @@ function applyOneParsedItem(tx: DbTx, importId: number, item: ParsedSavedItem) {
   }
   const nextAuthor = shouldUpdateAuthor ? item.authorUsername : currentMedia.authorUsername;
   const nextType = shouldUpdateType ? item.mediaType : currentMedia.mediaType;
+  const content = persistMediaContent(tx, mediaId, item, {
+    fbid: currentMedia.fbid ?? null,
+    authorName: currentMedia.authorName ?? null,
+    authorUrl: currentMedia.authorUrl ?? null,
+    sponsored: currentMedia.sponsored ?? false,
+    caption: currentMedia.caption ?? null,
+    title: currentMedia.title ?? null,
+  });
   upsertItemFts(mediaId, {
     authorUsername: nextAuthor,
     shortcode: currentMedia.shortcode,
     mediaKey: currentMedia.mediaKey,
     mediaType: nextType,
     collections: [...existingCollections, ...newCollections],
+    ...content,
   }, sqlite);
   const changed = !existing || !existingMedia || shouldUpdateAuthor ||
     shouldUpdateType || shouldUpdateHref || newCollections.length > 0 ||
@@ -162,12 +322,24 @@ function applyOneLikedItem(tx: DbTx, importId: number, item: ParsedLikedItem) {
         shortcode: item.shortcode,
         mediaType,
         authorUsername: item.authorUsername,
+        fbid: item.fbid ?? null,
+        authorName: item.authorName ?? null,
+        authorUrl: item.authorUrl ?? null,
+        caption: item.caption ?? null,
+        title: item.title ?? null,
+        sponsored: Boolean(item.sponsored) || (item.brandPartners?.length ?? 0) > 0,
       })
       .returning({ id: media.id }).get().id;
   const currentMedia = existingMedia ?? {
     id: mediaId, mediaKey: item.mediaKey, href: item.href,
     shortcode: item.shortcode, mediaType,
     authorUsername: item.authorUsername,
+    fbid: item.fbid ?? null,
+    authorName: item.authorName ?? null,
+    authorUrl: item.authorUrl ?? null,
+    sponsored: Boolean(item.sponsored),
+    caption: item.caption ?? null,
+    title: item.title ?? null,
   };
   const shouldUpdateAuthor =
     !!item.authorUsername &&
@@ -203,10 +375,19 @@ function applyOneLikedItem(tx: DbTx, importId: number, item: ParsedLikedItem) {
   }
   const nextAuthor = shouldUpdateAuthor ? item.authorUsername : currentMedia.authorUsername;
   const nextType = shouldUpdateType ? mediaType : currentMedia.mediaType;
+  const content = persistMediaContent(tx, mediaId, item, {
+    fbid: currentMedia.fbid ?? null,
+    authorName: currentMedia.authorName ?? null,
+    authorUrl: currentMedia.authorUrl ?? null,
+    sponsored: currentMedia.sponsored ?? false,
+    caption: currentMedia.caption ?? null,
+    title: currentMedia.title ?? null,
+  });
   upsertLikedItemFts(mediaId, {
     authorUsername: nextAuthor, shortcode: currentMedia.shortcode,
     mediaKey: currentMedia.mediaKey, mediaType: nextType,
     source: item.source,
+    ...content,
   }, sqlite);
   const changed = !existing || !existingMedia || shouldUpdateLikedAt ||
     shouldUpdateSource || shouldUpdateAuthor || shouldUpdateType || shouldUpdateHref;

@@ -26,8 +26,10 @@ export function upsertItemFts(
   sqlite
     .prepare(
       `INSERT INTO saved_items_fts(
-        rowid, author_username, shortcode, media_key, media_type, collections
-      ) VALUES (?, ?, ?, ?, ?, ?)`,
+        rowid, author_username, shortcode, media_key, media_type, collections,
+        author_name, author_name_romanized, brand_partners, caption,
+        caption_translated, title, title_translated, hashtags, hashtags_translated
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
     .run(
       itemId,
@@ -36,6 +38,15 @@ export function upsertItemFts(
       doc.mediaKey,
       doc.mediaType,
       doc.collections,
+      doc.authorName,
+      doc.authorNameRomanized,
+      doc.brandPartners,
+      doc.caption,
+      doc.captionTranslated,
+      doc.title,
+      doc.titleTranslated,
+      doc.hashtags,
+      doc.hashtagsTranslated,
     );
 }
 
@@ -49,8 +60,10 @@ export function upsertLikedItemFts(
   sqlite
     .prepare(
       `INSERT INTO liked_items_fts(
-        rowid, author_username, shortcode, media_key, media_type, source
-      ) VALUES (?, ?, ?, ?, ?, ?)`,
+        rowid, author_username, shortcode, media_key, media_type, source,
+        author_name, author_name_romanized, brand_partners, caption,
+        caption_translated, title, title_translated, hashtags, hashtags_translated
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
     .run(
       itemId,
@@ -59,6 +72,15 @@ export function upsertLikedItemFts(
       doc.mediaKey,
       doc.mediaType,
       doc.source,
+      doc.authorName,
+      doc.authorNameRomanized,
+      doc.brandPartners,
+      doc.caption,
+      doc.captionTranslated,
+      doc.title,
+      doc.titleTranslated,
+      doc.hashtags,
+      doc.hashtagsTranslated,
     );
 }
 

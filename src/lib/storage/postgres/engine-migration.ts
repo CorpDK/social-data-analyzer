@@ -14,6 +14,8 @@ export const POSTGRES_LIBRARY_TABLES = [
   "media_embeddings",
   "saved_items_search",
   "liked_items_search",
+  "media_brand_partners",
+  "media_hashtags",
   "import_schemas",
   "item_collections",
   "import_jobs",

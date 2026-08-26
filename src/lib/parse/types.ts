@@ -15,8 +15,28 @@ export type ParsedSavedItem = {
   shortcode: string | null;
   mediaType: MediaType;
   authorUsername: string | null;
+  fbid?: string | null;
+  authorName?: string | null;
+  authorUrl?: string | null;
+  sponsored?: boolean;
+  caption?: string | null;
+  title?: string | null;
+  brandPartners?: ParsedBrandPartner[];
+  hashtags?: ParsedHashtag[];
   savedAt: Date | null;
   collections: string[];
+};
+
+export type ParsedBrandPartner = {
+  username: string;
+  name: string | null;
+  url: string | null;
+  ordinal: number;
+};
+
+export type ParsedHashtag = {
+  name: string;
+  ordinal: number;
 };
 
 export type LikedSource =
@@ -30,6 +50,14 @@ export type ParsedLikedItem = {
   shortcode: string | null;
   mediaType: LikedMediaType;
   authorUsername: string | null;
+  fbid?: string | null;
+  authorName?: string | null;
+  authorUrl?: string | null;
+  sponsored?: boolean;
+  caption?: string | null;
+  title?: string | null;
+  brandPartners?: ParsedBrandPartner[];
+  hashtags?: ParsedHashtag[];
   likedAt: Date | null;
   source: LikedSource;
 };

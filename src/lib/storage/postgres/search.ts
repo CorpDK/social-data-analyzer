@@ -109,12 +109,23 @@ export function createPostgresSearchIndex(pool: Pool): SearchIndex {
     upsertItemFts: async (itemId, item) => {
       await pool.query(
         `INSERT INTO saved_items_search(
-           item_id, author_username, shortcode, media_key, media_type, collections
-         ) VALUES ($1,$2,$3,$4,$5,$6)
+           item_id, author_username, shortcode, media_key, media_type, collections,
+           author_name, author_name_romanized, brand_partners, caption, caption_translated,
+           title, title_translated, hashtags, hashtags_translated
+         ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)
          ON CONFLICT(item_id) DO UPDATE SET
            author_username=excluded.author_username, shortcode=excluded.shortcode,
            media_key=excluded.media_key, media_type=excluded.media_type,
-           collections=excluded.collections`,
+           collections=excluded.collections,
+           author_name=excluded.author_name,
+           author_name_romanized=excluded.author_name_romanized,
+           brand_partners=excluded.brand_partners,
+           caption=excluded.caption,
+           caption_translated=excluded.caption_translated,
+           title=excluded.title,
+           title_translated=excluded.title_translated,
+           hashtags=excluded.hashtags,
+           hashtags_translated=excluded.hashtags_translated`,
         [
           itemId,
           item.authorUsername,
@@ -122,18 +133,38 @@ export function createPostgresSearchIndex(pool: Pool): SearchIndex {
           item.mediaKey,
           item.mediaType,
           item.collections.join(" "),
+          item.authorName ?? null,
+          item.authorNameRomanized ?? null,
+          (item.brandPartners ?? []).join(" "),
+          item.caption ?? null,
+          item.captionTranslated ?? null,
+          item.title ?? null,
+          item.titleTranslated ?? null,
+          (item.hashtags ?? []).join(" "),
+          (item.hashtagsTranslated ?? []).join(" "),
         ],
       );
     },
     upsertLikedItemFts: async (itemId, item) => {
       await pool.query(
         `INSERT INTO liked_items_search(
-           item_id, author_username, shortcode, media_key, media_type, source
-         ) VALUES ($1,$2,$3,$4,$5,$6)
+           item_id, author_username, shortcode, media_key, media_type, source,
+           author_name, author_name_romanized, brand_partners, caption, caption_translated,
+           title, title_translated, hashtags, hashtags_translated
+         ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)
          ON CONFLICT(item_id) DO UPDATE SET
            author_username=excluded.author_username, shortcode=excluded.shortcode,
            media_key=excluded.media_key, media_type=excluded.media_type,
-           source=excluded.source`,
+           source=excluded.source,
+           author_name=excluded.author_name,
+           author_name_romanized=excluded.author_name_romanized,
+           brand_partners=excluded.brand_partners,
+           caption=excluded.caption,
+           caption_translated=excluded.caption_translated,
+           title=excluded.title,
+           title_translated=excluded.title_translated,
+           hashtags=excluded.hashtags,
+           hashtags_translated=excluded.hashtags_translated`,
         [
           itemId,
           item.authorUsername,
@@ -141,6 +172,15 @@ export function createPostgresSearchIndex(pool: Pool): SearchIndex {
           item.mediaKey,
           item.mediaType,
           item.source,
+          item.authorName ?? null,
+          item.authorNameRomanized ?? null,
+          (item.brandPartners ?? []).join(" "),
+          item.caption ?? null,
+          item.captionTranslated ?? null,
+          item.title ?? null,
+          item.titleTranslated ?? null,
+          (item.hashtags ?? []).join(" "),
+          (item.hashtagsTranslated ?? []).join(" "),
         ],
       );
     },

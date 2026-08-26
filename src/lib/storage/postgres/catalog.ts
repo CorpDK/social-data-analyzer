@@ -183,6 +183,137 @@ async function countImportRows(pool: Pool, importId: number) {
   };
 }
 
+function fillText(
+  incoming: string | null | undefined,
+  current: string | null | undefined,
+): string | null {
+  return incoming?.trim() ? incoming.trim() : (current ?? null);
+}
+
+type MediaRow = {
+  id: number;
+  href: string;
+  shortcode: string | null;
+  media_key: string;
+  media_type: string;
+  author_username: string | null;
+  fbid: string | null;
+  author_name: string | null;
+  author_url: string | null;
+  sponsored: boolean;
+  caption: string | null;
+  title: string | null;
+  author_name_romanized: string | null;
+  caption_translated: string | null;
+  title_translated: string | null;
+};
+
+async function persistMediaContent(
+  client: PoolClient,
+  mediaId: number,
+  item: ParsedSavedItem | ParsedLikedItem,
+  current: MediaRow | undefined,
+) {
+  let nextFbid = fillText(item.fbid, current?.fbid);
+  if (nextFbid) {
+    const taken = await client.query<{ id: number }>(
+      "SELECT id FROM media WHERE fbid=$1 AND id<>$2",
+      [nextFbid, mediaId],
+    );
+    if (taken.rows[0]) nextFbid = current?.fbid ?? null;
+  }
+  const partners = item.brandPartners ?? [];
+  const hashtags = item.hashtags ?? [];
+  if (partners.length > 0) {
+    await client.query("DELETE FROM media_brand_partners WHERE media_id=$1", [
+      mediaId,
+    ]);
+    for (const partner of partners) {
+      await client.query(
+        `INSERT INTO media_brand_partners(media_id,username,name,url,ordinal)
+         VALUES($1,$2,$3,$4,$5)
+         ON CONFLICT(media_id,username) DO UPDATE SET
+           name=excluded.name, url=excluded.url, ordinal=excluded.ordinal`,
+        [
+          mediaId,
+          partner.username,
+          partner.name,
+          partner.url,
+          partner.ordinal,
+        ],
+      );
+    }
+  }
+  if (hashtags.length > 0) {
+    await client.query("DELETE FROM media_hashtags WHERE media_id=$1", [mediaId]);
+    for (const tag of hashtags) {
+      await client.query(
+        `INSERT INTO media_hashtags(media_id,name,ordinal)
+         VALUES($1,$2,$3)
+         ON CONFLICT(media_id,name) DO UPDATE SET ordinal=excluded.ordinal`,
+        [mediaId, tag.name, tag.ordinal],
+      );
+    }
+  }
+  const partnerCount = await client.query<{ n: string }>(
+    "SELECT count(*)::text AS n FROM media_brand_partners WHERE media_id=$1",
+    [mediaId],
+  );
+  const sponsored =
+    Boolean(item.sponsored) ||
+    Number(partnerCount.rows[0]?.n ?? 0) > 0 ||
+    Boolean(current?.sponsored);
+  await client.query(
+    `UPDATE media SET
+       fbid=$1, author_name=$2, author_url=$3, caption=$4, title=$5,
+       sponsored=$6, updated_at=now()
+     WHERE id=$7`,
+    [
+      nextFbid,
+      fillText(item.authorName, current?.author_name),
+      fillText(item.authorUrl, current?.author_url),
+      fillText(item.caption, current?.caption),
+      fillText(item.title, current?.title),
+      sponsored,
+      mediaId,
+    ],
+  );
+  const extras = await client.query<{
+    author_name: string | null;
+    author_name_romanized: string | null;
+    caption: string | null;
+    caption_translated: string | null;
+    title: string | null;
+    title_translated: string | null;
+  }>("SELECT author_name, author_name_romanized, caption, caption_translated, title, title_translated FROM media WHERE id=$1", [
+    mediaId,
+  ]);
+  const partnerRows = await client.query<{ username: string }>(
+    "SELECT username FROM media_brand_partners WHERE media_id=$1 ORDER BY ordinal",
+    [mediaId],
+  );
+  const tagRows = await client.query<{
+    name: string;
+    name_translated: string | null;
+  }>("SELECT name, name_translated FROM media_hashtags WHERE media_id=$1 ORDER BY ordinal", [
+    mediaId,
+  ]);
+  const row = extras.rows[0];
+  return {
+    authorName: row?.author_name ?? null,
+    authorNameRomanized: row?.author_name_romanized ?? null,
+    caption: row?.caption ?? null,
+    captionTranslated: row?.caption_translated ?? null,
+    title: row?.title ?? null,
+    titleTranslated: row?.title_translated ?? null,
+    brandPartners: partnerRows.rows.map((partner) => partner.username),
+    hashtags: tagRows.rows.map((tag) => tag.name),
+    hashtagsTranslated: tagRows.rows
+      .map((tag) => tag.name_translated)
+      .filter((value): value is string => Boolean(value)),
+  };
+}
+
 async function applySave(
   client: PoolClient,
   importId: number,
@@ -261,16 +392,41 @@ async function applySave(
     "SELECT collection_name FROM item_collections WHERE item_id=$1",
     [id],
   );
+  const content = await persistMediaContent(client, id, item, row as MediaRow | undefined);
   await client.query(
     `INSERT INTO saved_items_search(
-       item_id,author_username,shortcode,media_key,media_type,collections)
-     SELECT id,author_username,shortcode,media_key,media_type,$2
+       item_id, author_username, shortcode, media_key, media_type, collections,
+       author_name, author_name_romanized, brand_partners, caption, caption_translated,
+       title, title_translated, hashtags, hashtags_translated)
+     SELECT id, author_username, shortcode, media_key, media_type, $2,
+       $3, $4, $5, $6, $7, $8, $9, $10, $11
        FROM media WHERE id=$1
      ON CONFLICT(item_id) DO UPDATE SET
-       author_username=excluded.author_username,shortcode=excluded.shortcode,
-       media_key=excluded.media_key,media_type=excluded.media_type,
-       collections=excluded.collections`,
-    [id, collections.rows.map((value) => value.collection_name).join(" ")],
+       author_username=excluded.author_username, shortcode=excluded.shortcode,
+       media_key=excluded.media_key, media_type=excluded.media_type,
+       collections=excluded.collections,
+       author_name=excluded.author_name,
+       author_name_romanized=excluded.author_name_romanized,
+       brand_partners=excluded.brand_partners,
+       caption=excluded.caption,
+       caption_translated=excluded.caption_translated,
+       title=excluded.title,
+       title_translated=excluded.title_translated,
+       hashtags=excluded.hashtags,
+       hashtags_translated=excluded.hashtags_translated`,
+    [
+      id,
+      collections.rows.map((value) => value.collection_name).join(" "),
+      content.authorName,
+      content.authorNameRomanized,
+      content.brandPartners.join(" "),
+      content.caption,
+      content.captionTranslated,
+      content.title,
+      content.titleTranslated,
+      content.hashtags.join(" "),
+      content.hashtagsTranslated.join(" "),
+    ],
   );
   const changed = mediaChanged || !savedRow || nextSavedAt !== savedRow.saved_at;
   return { kind: changed ? (savedRow ? "updated" : "added") : "skipped", id };
@@ -348,16 +504,40 @@ async function applyLike(
       [nextLikedAt, item.source, importId, id],
     );
   }
+  const content = await persistMediaContent(client, id, item, row as MediaRow | undefined);
   await client.query(
     `INSERT INTO liked_items_search(
-       item_id,author_username,shortcode,media_key,media_type,source)
-     SELECT m.id,m.author_username,m.shortcode,m.media_key,m.media_type,l.source
+       item_id, author_username, shortcode, media_key, media_type, source,
+       author_name, author_name_romanized, brand_partners, caption, caption_translated,
+       title, title_translated, hashtags, hashtags_translated)
+     SELECT m.id, m.author_username, m.shortcode, m.media_key, m.media_type, l.source,
+       $2, $3, $4, $5, $6, $7, $8, $9, $10
        FROM media m JOIN liked l ON l.media_id=m.id WHERE m.id=$1
      ON CONFLICT(item_id) DO UPDATE SET
-       author_username=excluded.author_username,shortcode=excluded.shortcode,
-       media_key=excluded.media_key,media_type=excluded.media_type,
-       source=excluded.source`,
-    [id],
+       author_username=excluded.author_username, shortcode=excluded.shortcode,
+       media_key=excluded.media_key, media_type=excluded.media_type,
+       source=excluded.source,
+       author_name=excluded.author_name,
+       author_name_romanized=excluded.author_name_romanized,
+       brand_partners=excluded.brand_partners,
+       caption=excluded.caption,
+       caption_translated=excluded.caption_translated,
+       title=excluded.title,
+       title_translated=excluded.title_translated,
+       hashtags=excluded.hashtags,
+       hashtags_translated=excluded.hashtags_translated`,
+    [
+      id,
+      content.authorName,
+      content.authorNameRomanized,
+      content.brandPartners.join(" "),
+      content.caption,
+      content.captionTranslated,
+      content.title,
+      content.titleTranslated,
+      content.hashtags.join(" "),
+      content.hashtagsTranslated.join(" "),
+    ],
   );
   const changed = mediaChanged || !likedRow ||
     nextLikedAt !== likedRow.liked_at || item.source !== likedRow.source;
@@ -522,8 +702,12 @@ export function createPostgresCatalogStore(pool: Pool): CatalogStore {
         values,
       );
       const total = Number(count.rows[0]?.count ?? 0);
+      const extras = await loadMediaChildren(
+        pool,
+        rows.rows.map((row) => Number(row.id)),
+      );
       return {
-        items: rows.rows.map(mapSaved),
+        items: rows.rows.map((row) => mapSaved(row, extras)),
         total,
         page,
         pageSize,
@@ -577,8 +761,12 @@ export function createPostgresCatalogStore(pool: Pool): CatalogStore {
         values,
       );
       const total = Number(count.rows[0]?.count ?? 0);
+      const extras = await loadMediaChildren(
+        pool,
+        rows.rows.map((row) => Number(row.id)),
+      );
       return {
-        items: rows.rows.map(mapLiked),
+        items: rows.rows.map((row) => mapLiked(row, extras)),
         total,
         page,
         pageSize,
@@ -758,27 +946,108 @@ function mapImport(row: Record<string, unknown>) {
   };
 }
 
-function mapSaved(row: Record<string, unknown>) {
+type MediaBrandPartnerView = {
+  username: string;
+  name: string | null;
+  url: string | null;
+  nameRomanized: string | null;
+  ordinal: number;
+};
+
+type MediaHashtagView = {
+  name: string;
+  ordinal: number;
+};
+
+async function loadMediaChildren(pool: Pool | PoolClient, ids: number[]) {
+  const partnersByItem = new Map<number, MediaBrandPartnerView[]>();
+  const hashtagsByItem = new Map<number, MediaHashtagView[]>();
+  if (ids.length === 0) return { partnersByItem, hashtagsByItem };
+
+  const partners = await pool.query<{
+    media_id: number;
+    username: string;
+    name: string | null;
+    url: string | null;
+    name_romanized: string | null;
+    ordinal: number;
+  }>(
+    `SELECT media_id, username, name, url, name_romanized, ordinal
+     FROM media_brand_partners WHERE media_id = ANY($1::int[])
+     ORDER BY ordinal`,
+    [ids],
+  );
+  for (const row of partners.rows) {
+    const list = partnersByItem.get(row.media_id) ?? [];
+    list.push({
+      username: row.username,
+      name: row.name,
+      url: row.url,
+      nameRomanized: row.name_romanized,
+      ordinal: row.ordinal,
+    });
+    partnersByItem.set(row.media_id, list);
+  }
+  const tags = await pool.query<{
+    media_id: number;
+    name: string;
+    ordinal: number;
+  }>(
+    `SELECT media_id, name, ordinal FROM media_hashtags
+     WHERE media_id = ANY($1::int[]) ORDER BY ordinal`,
+    [ids],
+  );
+  for (const row of tags.rows) {
+    const list = hashtagsByItem.get(row.media_id) ?? [];
+    list.push({ name: row.name, ordinal: row.ordinal });
+    hashtagsByItem.set(row.media_id, list);
+  }
+  return { partnersByItem, hashtagsByItem };
+}
+
+function mapSaved(
+  row: Record<string, unknown>,
+  extras?: {
+    partnersByItem: Map<number, MediaBrandPartnerView[]>;
+    hashtagsByItem: Map<number, MediaHashtagView[]>;
+  },
+) {
+  const id = Number(row.id);
   return {
-    id: Number(row.id),
+    id,
     mediaKey: String(row.media_key),
     href: String(row.href),
     shortcode: (row.shortcode as string | null) ?? null,
     mediaType: String(row.media_type) as "post" | "reel" | "igtv" | "unknown",
     authorUsername: (row.author_username as string | null) ?? null,
+    fbid: (row.fbid as string | null) ?? null,
+    authorName: (row.author_name as string | null) ?? null,
+    authorUrl: (row.author_url as string | null) ?? null,
+    sponsored: Boolean(row.sponsored),
+    caption: (row.caption as string | null) ?? null,
+    title: (row.title as string | null) ?? null,
     savedAt: (row.saved_at as Date | null)?.toISOString() ?? null,
     firstSeenImportId: Number(row.first_seen_import_id),
     lastSeenImportId: Number(row.last_seen_import_id),
     createdAt: (row.created_at as Date).toISOString(),
     updatedAt: (row.updated_at as Date).toISOString(),
     collections: (row.collections as string[]) ?? [],
+    brandPartners: extras?.partnersByItem.get(id) ?? [],
+    hashtags: extras?.hashtagsByItem.get(id) ?? [],
     membership: { saved: true, liked: Boolean(row.liked) },
   };
 }
 
-function mapLiked(row: Record<string, unknown>) {
+function mapLiked(
+  row: Record<string, unknown>,
+  extras?: {
+    partnersByItem: Map<number, MediaBrandPartnerView[]>;
+    hashtagsByItem: Map<number, MediaHashtagView[]>;
+  },
+) {
+  const id = Number(row.id);
   return {
-    id: Number(row.id),
+    id,
     mediaKey: String(row.media_key),
     href: String(row.href),
     shortcode: (row.shortcode as string | null) ?? null,
@@ -789,6 +1058,12 @@ function mapLiked(row: Record<string, unknown>) {
       | "story"
       | "unknown",
     authorUsername: (row.author_username as string | null) ?? null,
+    fbid: (row.fbid as string | null) ?? null,
+    authorName: (row.author_name as string | null) ?? null,
+    authorUrl: (row.author_url as string | null) ?? null,
+    sponsored: Boolean(row.sponsored),
+    caption: (row.caption as string | null) ?? null,
+    title: (row.title as string | null) ?? null,
     likedAt: (row.liked_at as Date | null)?.toISOString() ?? null,
     source: String(row.source) as "liked_posts" | "story_likes",
     firstSeenImportId: Number(row.first_seen_import_id),
@@ -796,6 +1071,8 @@ function mapLiked(row: Record<string, unknown>) {
     createdAt: (row.created_at as Date).toISOString(),
     updatedAt: (row.updated_at as Date).toISOString(),
     alsoSaved: Boolean(row.also_saved),
+    brandPartners: extras?.partnersByItem.get(id) ?? [],
+    hashtags: extras?.hashtagsByItem.get(id) ?? [],
     membership: { saved: Boolean(row.also_saved), liked: true },
   };
 }

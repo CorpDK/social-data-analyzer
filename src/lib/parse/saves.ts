@@ -16,7 +16,7 @@ import {
   readAuthorUsername,
   readHrefFromLabelValues,
   readLabelValuesList,
-  readOwnerUsernameFromLabelValues,
+  readMediaFieldsFromLabelValues,
   readSavedOn,
   readString,
   readStringListData,
@@ -28,6 +28,13 @@ function pushItem(
   partial: {
     href: string;
     authorUsername?: string | null;
+    fbid?: string | null;
+    authorName?: string | null;
+    authorUrl?: string | null;
+    caption?: string | null;
+    title?: string | null;
+    brandPartners?: ParsedSavedItem["brandPartners"];
+    hashtags?: ParsedSavedItem["hashtags"];
     savedAt?: Date | null;
     collection?: string | null;
   },
@@ -43,6 +50,18 @@ function pushItem(
   if (existing) {
     if (!existing.authorUsername && partial.authorUsername) {
       existing.authorUsername = partial.authorUsername;
+    }
+    existing.fbid ||= partial.fbid ?? null;
+    existing.authorName ||= partial.authorName ?? null;
+    existing.authorUrl ||= partial.authorUrl ?? null;
+    existing.caption ||= partial.caption ?? null;
+    existing.title ||= partial.title ?? null;
+    if ((partial.brandPartners?.length ?? 0) > 0) {
+      existing.brandPartners = partial.brandPartners!;
+      existing.sponsored = true;
+    }
+    if ((partial.hashtags?.length ?? 0) > 0) {
+      existing.hashtags = partial.hashtags!;
     }
     if (
       partial.savedAt &&
@@ -62,6 +81,14 @@ function pushItem(
     shortcode,
     mediaType,
     authorUsername: partial.authorUsername ?? null,
+    fbid: partial.fbid ?? null,
+    authorName: partial.authorName ?? null,
+    authorUrl: partial.authorUrl ?? null,
+    sponsored: (partial.brandPartners?.length ?? 0) > 0,
+    caption: partial.caption ?? null,
+    title: partial.title ?? null,
+    brandPartners: partial.brandPartners ?? [],
+    hashtags: partial.hashtags ?? [],
     savedAt: partial.savedAt ?? null,
     collections: collection ? [collection] : [],
   });
@@ -73,14 +100,22 @@ function parseLabelValuesMediaFields(
   opts: {
     savedAt?: Date | null;
     collection?: string | null;
+    fbid?: string | null;
   },
 ) {
   const href = readHrefFromLabelValues(labelValues);
-  const authorUsername = readOwnerUsernameFromLabelValues(labelValues);
+  const fields = readMediaFieldsFromLabelValues(labelValues);
   if (href) {
     pushItem(items, {
       href,
-      authorUsername,
+      authorUsername: fields.authorUsername,
+      fbid: opts.fbid,
+      authorName: fields.authorName,
+      authorUrl: fields.authorUrl,
+      caption: fields.caption,
+      title: fields.title,
+      brandPartners: fields.brandPartners,
+      hashtags: fields.hashtags,
       savedAt: opts.savedAt ?? null,
       collection: opts.collection ?? null,
     });
@@ -90,7 +125,14 @@ function parseLabelValuesMediaFields(
   for (const found of collectHrefs(labelValues)) {
     pushItem(items, {
       href: found,
-      authorUsername,
+      authorUsername: fields.authorUsername,
+      fbid: opts.fbid,
+      authorName: fields.authorName,
+      authorUrl: fields.authorUrl,
+      caption: fields.caption,
+      title: fields.title,
+      brandPartners: fields.brandPartners,
+      hashtags: fields.hashtags,
       savedAt: opts.savedAt ?? null,
       collection: opts.collection ?? null,
     });
@@ -112,6 +154,7 @@ function parseLabelValuesEntry(
   const namedCollection =
     readString(findLabeledValue(labelValues, "Name")?.value) ?? null;
   const collectionName = collection ?? namedCollection;
+  const fbid = readString(entry.fbid) ?? readString(entry.fbId);
 
   const mediaChildren = findTitledDict(labelValues, "Media");
   if (mediaChildren && mediaChildren.length > 0) {
@@ -126,6 +169,7 @@ function parseLabelValuesEntry(
           // saved_posts.json can supply the true saved-at.
           savedAt: null,
           collection: collectionName,
+          fbid: readString(child.fbid) ?? readString(child.fbId),
         });
       } else {
         for (const found of collectHrefs(child)) {
@@ -140,6 +184,7 @@ function parseLabelValuesEntry(
   parseLabelValuesMediaFields(labelValues, items, {
     savedAt,
     collection,
+    fbid,
   });
 }
 

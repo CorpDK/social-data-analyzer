@@ -9,7 +9,8 @@ import {
 import type { EmbeddingProvider } from "./search/embeddings";
 import { parseProviderParam } from "./search/providers";
 
-const { imports, media, saved, itemCollections, liked } = schema;
+const { imports, media, saved, itemCollections, liked, mediaBrandPartners, mediaHashtags } =
+  schema;
 
 const mediaSelection = {
   id: media.id,
@@ -18,9 +19,69 @@ const mediaSelection = {
   shortcode: media.shortcode,
   mediaType: media.mediaType,
   authorUsername: media.authorUsername,
+  fbid: media.fbid,
+  authorName: media.authorName,
+  authorUrl: media.authorUrl,
+  sponsored: media.sponsored,
+  caption: media.caption,
+  title: media.title,
   createdAt: media.createdAt,
   updatedAt: media.updatedAt,
 };
+
+type MediaBrandPartnerView = {
+  username: string;
+  name: string | null;
+  url: string | null;
+  nameRomanized: string | null;
+  ordinal: number;
+};
+
+type MediaHashtagView = {
+  name: string;
+  ordinal: number;
+};
+
+function loadMediaChildren(ids: number[]) {
+  const partnersByItem = new Map<number, MediaBrandPartnerView[]>();
+  const hashtagsByItem = new Map<number, MediaHashtagView[]>();
+  if (ids.length === 0) return { partnersByItem, hashtagsByItem };
+
+  const db = getDb();
+  const idList = sql.join(
+    ids.map((id) => sql`${id}`),
+    sql`, `,
+  );
+  const partnerRows = db
+    .select()
+    .from(mediaBrandPartners)
+    .where(sql`${mediaBrandPartners.mediaId} in (${idList})`)
+    .orderBy(mediaBrandPartners.ordinal)
+    .all();
+  for (const row of partnerRows) {
+    const list = partnersByItem.get(row.mediaId) ?? [];
+    list.push({
+      username: row.username,
+      name: row.name,
+      url: row.url,
+      nameRomanized: row.nameRomanized,
+      ordinal: row.ordinal,
+    });
+    partnersByItem.set(row.mediaId, list);
+  }
+  const tagRows = db
+    .select()
+    .from(mediaHashtags)
+    .where(sql`${mediaHashtags.mediaId} in (${idList})`)
+    .orderBy(mediaHashtags.ordinal)
+    .all();
+  for (const row of tagRows) {
+    const list = hashtagsByItem.get(row.mediaId) ?? [];
+    list.push({ name: row.name, ordinal: row.ordinal });
+    hashtagsByItem.set(row.mediaId, list);
+  }
+  return { partnersByItem, hashtagsByItem };
+}
 
 export { BROWSE_HYBRID_SEARCH_LIMIT };
 
@@ -305,6 +366,7 @@ export async function listSaves(query: SavesQuery) {
     list.push(row.collectionName);
     collectionsByItem.set(row.itemId, list);
   }
+  const { partnersByItem, hashtagsByItem } = loadMediaChildren(ids);
 
   const total = totalRow?.total ?? 0;
 
@@ -317,6 +379,8 @@ export async function listSaves(query: SavesQuery) {
         createdAt: row.createdAt.toISOString(),
         updatedAt: row.updatedAt.toISOString(),
         collections: collectionsByItem.get(row.id) ?? [],
+        brandPartners: partnersByItem.get(row.id) ?? [],
+        hashtags: hashtagsByItem.get(row.id) ?? [],
         membership: { saved: true, liked: Boolean(isLiked) },
       };
     }),
@@ -518,6 +582,9 @@ export async function listLikes(query: LikesQuery) {
   }
 
   const total = totalRow?.total ?? 0;
+  const { partnersByItem, hashtagsByItem } = loadMediaChildren(
+    rows.map((row) => row.id),
+  );
 
   return {
     items: rows.map((row) => {
@@ -528,6 +595,8 @@ export async function listLikes(query: LikesQuery) {
         createdAt: row.createdAt.toISOString(),
         updatedAt: row.updatedAt.toISOString(),
         alsoSaved: Boolean(isSaved),
+        brandPartners: partnersByItem.get(row.id) ?? [],
+        hashtags: hashtagsByItem.get(row.id) ?? [],
         membership: { saved: Boolean(isSaved), liked: true },
       };
     }),

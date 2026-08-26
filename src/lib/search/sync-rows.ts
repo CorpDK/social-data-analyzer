@@ -30,13 +30,26 @@ export function chunkIdsForSqlIn(
 }
 
 function mapSavesSearchRow(row: unknown): SavesSearchRow {
-  const typed = row as Omit<SavesSearchRow, "collections"> & {
+  const typed = row as Omit<
+    SavesSearchRow,
+    "collections" | "brandPartners" | "hashtags" | "hashtagsTranslated"
+  > & {
     collections: string;
+    brandPartners: string;
+    hashtags: string;
+    hashtagsTranslated: string;
   };
   return {
     ...typed,
     collections: typed.collections
       ? typed.collections.split("\u001f").filter(Boolean)
+      : [],
+    brandPartners: typed.brandPartners
+      ? typed.brandPartners.split(" ").filter(Boolean)
+      : [],
+    hashtags: typed.hashtags ? typed.hashtags.split(" ").filter(Boolean) : [],
+    hashtagsTranslated: typed.hashtagsTranslated
+      ? typed.hashtagsTranslated.split(" ").filter(Boolean)
       : [],
   };
 }
@@ -56,7 +69,16 @@ function querySavesSearchRowsBatch(
         m.shortcode AS shortcode,
         m.media_key AS mediaKey,
         m.media_type AS mediaType,
-        COALESCE(group_concat(ic.collection_name, char(31)), '') AS collections
+        m.author_name AS authorName,
+        m.author_name_romanized AS authorNameRomanized,
+        m.caption AS caption,
+        m.caption_translated AS captionTranslated,
+        m.title AS title,
+        m.title_translated AS titleTranslated,
+        COALESCE(group_concat(ic.collection_name, char(31)), '') AS collections,
+        COALESCE((SELECT group_concat(username, ' ') FROM media_brand_partners WHERE media_id = m.id), '') AS brandPartners,
+        COALESCE((SELECT group_concat(name, ' ') FROM media_hashtags WHERE media_id = m.id), '') AS hashtags,
+        COALESCE((SELECT group_concat(name_translated, ' ') FROM media_hashtags WHERE media_id = m.id AND name_translated IS NOT NULL), '') AS hashtagsTranslated
       FROM saved s
       JOIN media m ON m.id = s.media_id
       LEFT JOIN item_collections ic ON ic.item_id = m.id
@@ -100,12 +122,38 @@ function queryLikesSearchRowsBatch(
         m.shortcode AS shortcode,
         m.media_key AS mediaKey,
         m.media_type AS mediaType,
-        l.source AS source
+        l.source AS source,
+        m.author_name AS authorName,
+        m.author_name_romanized AS authorNameRomanized,
+        m.caption AS caption,
+        m.caption_translated AS captionTranslated,
+        m.title AS title,
+        m.title_translated AS titleTranslated,
+        COALESCE((SELECT group_concat(username, ' ') FROM media_brand_partners WHERE media_id = m.id), '') AS brandPartners,
+        COALESCE((SELECT group_concat(name, ' ') FROM media_hashtags WHERE media_id = m.id), '') AS hashtags,
+        COALESCE((SELECT group_concat(name_translated, ' ') FROM media_hashtags WHERE media_id = m.id AND name_translated IS NOT NULL), '') AS hashtagsTranslated
       FROM liked l
       JOIN media m ON m.id = l.media_id
       ${where}`,
     )
-    .all(...(itemIds ?? [])) as LikesSearchRow[];
+    .all(...(itemIds ?? []))
+    .map((row) => {
+      const typed = row as LikesSearchRow & {
+        brandPartners: string;
+        hashtags: string;
+        hashtagsTranslated: string;
+      };
+      return {
+        ...typed,
+        brandPartners: typed.brandPartners
+          ? typed.brandPartners.split(" ").filter(Boolean)
+          : [],
+        hashtags: typed.hashtags ? typed.hashtags.split(" ").filter(Boolean) : [],
+        hashtagsTranslated: typed.hashtagsTranslated
+          ? typed.hashtagsTranslated.split(" ").filter(Boolean)
+          : [],
+      };
+    });
 }
 
 /**

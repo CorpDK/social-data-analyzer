@@ -15,6 +15,13 @@
       "when": 1787402655535,
       "tag": "0001_search",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1787520000000,
+      "tag": "0002_export_fields",
+      "breakpoints": true
     }
   ]
 }

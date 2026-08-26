@@ -1,4 +1,5 @@
 import { GENERIC_LABEL_RE, IG_URL_RE } from "./types";
+import type { ParsedBrandPartner, ParsedHashtag } from "./types";
 
 export function asRecord(value: unknown): Record<string, unknown> | null {
   if (value && typeof value === "object" && !Array.isArray(value)) {
@@ -265,6 +266,76 @@ export function readOwnerUsernameFromLabelValues(
   }
 
   return null;
+}
+
+function readPersonFields(personRaw: unknown): {
+  username: string | null;
+  name: string | null;
+  url: string | null;
+} {
+  const person = asRecord(personRaw);
+  const fields = person && Array.isArray(person.dict) ? person.dict : [];
+  let username: string | null = null;
+  let name: string | null = null;
+  let url: string | null = null;
+  for (const fieldRaw of fields) {
+    const field = asRecord(fieldRaw);
+    if (!field) continue;
+    const label = readString(field.label)?.toLowerCase();
+    if (label === "username") {
+      const value = readString(field.value);
+      if (value && looksLikeUsername(value)) username = normalizeUsername(value);
+    } else if (label === "name") {
+      name = readString(field.value);
+    } else if (label === "url") {
+      url = readString(field.href) ?? readString(field.value);
+    }
+  }
+  return { username, name, url };
+}
+
+export function readMediaFieldsFromLabelValues(labelValues: unknown[]): {
+  authorUsername: string | null;
+  authorName: string | null;
+  authorUrl: string | null;
+  caption: string | null;
+  title: string | null;
+  brandPartners: ParsedBrandPartner[];
+  hashtags: ParsedHashtag[];
+} {
+  const owner = (findTitledDict(labelValues, "Owner") ?? [])
+    .map(readPersonFields)
+    .find((person) => person.username || person.name || person.url);
+  const brandPartners = (findTitledDict(labelValues, "Brand partner") ?? [])
+    .map(readPersonFields)
+    .flatMap((person, ordinal) =>
+      person.username
+        ? [{ ...person, username: person.username, ordinal }]
+        : [],
+    );
+  const seenHashtags = new Set<string>();
+  const hashtags: ParsedHashtag[] = [];
+  for (const tagRaw of findTitledDict(labelValues, "Hashtags") ?? []) {
+    const tag = asRecord(tagRaw);
+    const fields = tag && Array.isArray(tag.dict) ? tag.dict : [];
+    const nameField = fields
+      .map(asRecord)
+      .find((field) => /^name$/i.test(readString(field?.label) ?? ""));
+    const name = readString(nameField?.value);
+    if (name && !seenHashtags.has(name)) {
+      seenHashtags.add(name);
+      hashtags.push({ name, ordinal: hashtags.length });
+    }
+  }
+  return {
+    authorUsername: owner?.username ?? readOwnerUsernameFromLabelValues(labelValues),
+    authorName: owner?.name ?? null,
+    authorUrl: owner?.url ?? null,
+    caption: readString(findLabeledValue(labelValues, "Caption")?.value),
+    title: readString(findLabeledValue(labelValues, "Title")?.value),
+    brandPartners,
+    hashtags,
+  };
 }
 
 export function readHrefFromLabelValues(labelValues: unknown[]): string | null {

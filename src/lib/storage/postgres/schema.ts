@@ -12,6 +12,7 @@ import {
   index,
   integer,
   pgTable,
+  primaryKey,
   text,
   timestamp,
   uniqueIndex,
@@ -49,6 +50,16 @@ export const media = pgTable(
     shortcode: text("shortcode"),
     mediaType: text("media_type").notNull().default("unknown"),
     authorUsername: text("author_username"),
+    fbid: text("fbid"),
+    authorName: text("author_name"),
+    authorNameRomanized: text("author_name_romanized"),
+    authorUrl: text("author_url"),
+    sponsored: boolean("sponsored").notNull().default(false),
+    caption: text("caption"),
+    captionTranslated: text("caption_translated"),
+    title: text("title"),
+    titleTranslated: text("title_translated"),
+    translatedLang: text("translated_lang"),
     createdAt: timestamp("created_at", { withTimezone: true })
       .notNull()
       .defaultNow(),
@@ -58,8 +69,44 @@ export const media = pgTable(
   },
   (table) => [
     uniqueIndex("media_media_key_uidx").on(table.mediaKey),
+    uniqueIndex("media_fbid_uidx").on(table.fbid),
     index("media_author_idx").on(table.authorUsername),
+    index("media_sponsored_idx").on(table.sponsored),
     index("media_type_idx").on(table.mediaType),
+  ],
+);
+
+export const mediaBrandPartners = pgTable(
+  "media_brand_partners",
+  {
+    mediaId: integer("media_id")
+      .notNull()
+      .references(() => media.id, { onDelete: "cascade" }),
+    username: text("username").notNull(),
+    name: text("name"),
+    nameRomanized: text("name_romanized"),
+    url: text("url"),
+    ordinal: integer("ordinal").notNull().default(0),
+  },
+  (table) => [
+    primaryKey({ columns: [table.mediaId, table.username] }),
+    index("media_brand_partners_username_idx").on(table.username),
+  ],
+);
+
+export const mediaHashtags = pgTable(
+  "media_hashtags",
+  {
+    mediaId: integer("media_id")
+      .notNull()
+      .references(() => media.id, { onDelete: "cascade" }),
+    name: text("name").notNull(),
+    nameTranslated: text("name_translated"),
+    ordinal: integer("ordinal").notNull().default(0),
+  },
+  (table) => [
+    primaryKey({ columns: [table.mediaId, table.name] }),
+    index("media_hashtags_name_idx").on(table.name),
   ],
 );
 

@@ -7,6 +7,7 @@
 import { relations, sql } from "drizzle-orm";
 import {
   check,
+  primaryKey,
   index,
   integer,
   sqliteTable,
@@ -53,6 +54,16 @@ export const media = sqliteTable(
       .notNull()
       .default("unknown"),
     authorUsername: text("author_username"),
+    fbid: text("fbid"),
+    authorName: text("author_name"),
+    authorNameRomanized: text("author_name_romanized"),
+    authorUrl: text("author_url"),
+    sponsored: integer("sponsored", { mode: "boolean" }).notNull().default(false),
+    caption: text("caption"),
+    captionTranslated: text("caption_translated"),
+    title: text("title"),
+    titleTranslated: text("title_translated"),
+    translatedLang: text("translated_lang"),
     createdAt: integer("created_at", { mode: "timestamp" })
       .notNull()
       .default(unixepoch),
@@ -62,8 +73,44 @@ export const media = sqliteTable(
   },
   (table) => [
     uniqueIndex("media_media_key_uidx").on(table.mediaKey),
+    uniqueIndex("media_fbid_uidx").on(table.fbid),
     index("media_author_idx").on(table.authorUsername),
+    index("media_sponsored_idx").on(table.sponsored),
     index("media_type_idx").on(table.mediaType),
+  ],
+);
+
+export const mediaBrandPartners = sqliteTable(
+  "media_brand_partners",
+  {
+    mediaId: integer("media_id")
+      .notNull()
+      .references(() => media.id, { onDelete: "cascade" }),
+    username: text("username").notNull(),
+    name: text("name"),
+    nameRomanized: text("name_romanized"),
+    url: text("url"),
+    ordinal: integer("ordinal").notNull().default(0),
+  },
+  (table) => [
+    primaryKey({ columns: [table.mediaId, table.username] }),
+    index("media_brand_partners_username_idx").on(table.username),
+  ],
+);
+
+export const mediaHashtags = sqliteTable(
+  "media_hashtags",
+  {
+    mediaId: integer("media_id")
+      .notNull()
+      .references(() => media.id, { onDelete: "cascade" }),
+    name: text("name").notNull(),
+    nameTranslated: text("name_translated"),
+    ordinal: integer("ordinal").notNull().default(0),
+  },
+  (table) => [
+    primaryKey({ columns: [table.mediaId, table.name] }),
+    index("media_hashtags_name_idx").on(table.name),
   ],
 );
 
@@ -273,9 +320,28 @@ export const importSchemasRelations = relations(importSchemas, ({ one }) => ({
   }),
 }));
 
-export const mediaRelations = relations(media, ({ one }) => ({
+export const mediaRelations = relations(media, ({ one, many }) => ({
   saved: one(saved),
   liked: one(liked),
+  brandPartners: many(mediaBrandPartners),
+  hashtags: many(mediaHashtags),
+}));
+
+export const mediaBrandPartnersRelations = relations(
+  mediaBrandPartners,
+  ({ one }) => ({
+    media: one(media, {
+      fields: [mediaBrandPartners.mediaId],
+      references: [media.id],
+    }),
+  }),
+);
+
+export const mediaHashtagsRelations = relations(mediaHashtags, ({ one }) => ({
+  media: one(media, {
+    fields: [mediaHashtags.mediaId],
+    references: [media.id],
+  }),
 }));
 
 export const savedRelations = relations(saved, ({ one, many }) => ({
@@ -325,6 +391,8 @@ export const itemCollectionsRelations = relations(
 
 export type Import = typeof imports.$inferSelect;
 export type Media = typeof media.$inferSelect;
+export type MediaBrandPartner = typeof mediaBrandPartners.$inferSelect;
+export type MediaHashtag = typeof mediaHashtags.$inferSelect;
 export type Saved = typeof saved.$inferSelect;
 export type Liked = typeof liked.$inferSelect;
 export type ItemCollection = typeof itemCollections.$inferSelect;

@@ -17,7 +17,7 @@ import {
   readAuthorUsername,
   readHrefFromLabelValues,
   readLabelValuesList,
-  readOwnerUsernameFromLabelValues,
+  readMediaFieldsFromLabelValues,
   readString,
   readStringListData,
   readTimestamp,
@@ -61,6 +61,12 @@ function pushLikedItem(
     mediaKeyOverride?: string | null;
     fbid?: string | null;
     content?: string | null;
+    authorName?: string | null;
+    authorUrl?: string | null;
+    caption?: string | null;
+    title?: string | null;
+    brandPartners?: ParsedLikedItem["brandPartners"];
+    hashtags?: ParsedLikedItem["hashtags"];
   },
 ) {
   const baseKey = mediaKeyFromHref(partial.href);
@@ -87,6 +93,16 @@ function pushLikedItem(
     if (!existing.authorUsername && partial.authorUsername) {
       existing.authorUsername = partial.authorUsername;
     }
+    existing.fbid ||= partial.fbid ?? null;
+    existing.authorName ||= partial.authorName ?? null;
+    existing.authorUrl ||= partial.authorUrl ?? null;
+    existing.caption ||= partial.caption ?? null;
+    existing.title ||= partial.title ?? null;
+    if ((partial.brandPartners?.length ?? 0) > 0) {
+      existing.brandPartners = partial.brandPartners!;
+      existing.sponsored = true;
+    }
+    if ((partial.hashtags?.length ?? 0) > 0) existing.hashtags = partial.hashtags!;
     if (
       partial.likedAt &&
       (!existing.likedAt || partial.likedAt > existing.likedAt)
@@ -102,6 +118,14 @@ function pushLikedItem(
     shortcode,
     mediaType,
     authorUsername: partial.authorUsername ?? null,
+    fbid: partial.fbid ?? null,
+    authorName: partial.authorName ?? null,
+    authorUrl: partial.authorUrl ?? null,
+    sponsored: (partial.brandPartners?.length ?? 0) > 0,
+    caption: partial.caption ?? null,
+    title: partial.title ?? null,
+    brandPartners: partial.brandPartners ?? [],
+    hashtags: partial.hashtags ?? [],
     likedAt: partial.likedAt ?? null,
     source: partial.source,
   });
@@ -130,8 +154,9 @@ function parseLikedLabelValuesEntry(
     readTimestamp(findLabeledValue(labelValues, "Liked on")?.timestamp);
 
   const href = readHrefFromLabelValues(labelValues);
+  const fields = readMediaFieldsFromLabelValues(labelValues);
   const authorUsername =
-    readOwnerUsernameFromLabelValues(labelValues) ??
+    fields.authorUsername ??
     (href ? authorFromStoryHref(href) : null);
   const fbid = readEntryFbid(entry);
   const content =
@@ -146,6 +171,12 @@ function parseLikedLabelValuesEntry(
       source,
       fbid,
       content,
+      authorName: fields.authorName,
+      authorUrl: fields.authorUrl,
+      caption: fields.caption,
+      title: fields.title,
+      brandPartners: fields.brandPartners,
+      hashtags: fields.hashtags,
     });
     return;
   }
@@ -159,6 +190,12 @@ function parseLikedLabelValuesEntry(
       source,
       fbid,
       content,
+      authorName: fields.authorName,
+      authorUrl: fields.authorUrl,
+      caption: fields.caption,
+      title: fields.title,
+      brandPartners: fields.brandPartners,
+      hashtags: fields.hashtags,
     });
   }
 }
