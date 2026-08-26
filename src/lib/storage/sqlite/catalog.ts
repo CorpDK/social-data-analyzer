@@ -12,6 +12,11 @@ import {
   discardImportInserts,
   rollbackImportInserts,
 } from "../../import/rollback-partial";
+import {
+  applySqliteExportFieldSidecars,
+  listSqliteRomanizationCandidates,
+  listSqliteTranslationCandidates,
+} from "./export-fields";
 
 /**
  * CatalogStore over the process SQLite singleton.
@@ -99,6 +104,13 @@ export function createSqliteCatalogStore(
            WHERE id = ?`,
         )
         .run(...entries.map(([, value]) => value), id);
+    },
+    listTranslationCandidates: async () =>
+      listSqliteTranslationCandidates(sqlite),
+    listRomanizationCandidates: async () =>
+      listSqliteRomanizationCandidates(sqlite),
+    applyExportFieldSidecars: async (patch) => {
+      applySqliteExportFieldSidecars(sqlite, patch);
     },
   };
 }

@@ -53,6 +53,11 @@ import type {
   ImportReclaimResult,
 } from "../job-queue";
 import type { SavesQuery, LikesQuery } from "../queries";
+import type {
+  ExportFieldSidecarPatch,
+  RomanizationCandidate,
+  TranslationCandidate,
+} from "./export-fields";
 
 /** Engine capability descriptor for maintenance + search UI copy (ME-4 expands). */
 export type EngineInfo = {
@@ -174,6 +179,10 @@ export interface CatalogStore {
       notes?: string | null;
     },
   ): Promise<void>;
+
+  listTranslationCandidates(): Promise<TranslationCandidate[]>;
+  listRomanizationCandidates(): Promise<RomanizationCandidate[]>;
+  applyExportFieldSidecars(patch: ExportFieldSidecarPatch): Promise<void>;
 }
 
 /**

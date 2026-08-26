@@ -18,6 +18,11 @@ import type {
   SchemaImportOption,
 } from "../../schema-catalog";
 import type { CatalogStore } from "../ports";
+import {
+  applyPostgresExportFieldSidecars,
+  listPostgresRomanizationCandidates,
+  listPostgresTranslationCandidates,
+} from "./export-fields";
 
 async function transaction<T>(
   pool: Pool,
@@ -927,6 +932,10 @@ export function createPostgresCatalogStore(pool: Pool): CatalogStore {
         values,
       );
     },
+    listTranslationCandidates: () => listPostgresTranslationCandidates(pool),
+    listRomanizationCandidates: () => listPostgresRomanizationCandidates(pool),
+    applyExportFieldSidecars: (patch) =>
+      applyPostgresExportFieldSidecars(pool, patch),
   };
 }
 
@@ -956,6 +965,7 @@ type MediaBrandPartnerView = {
 
 type MediaHashtagView = {
   name: string;
+  nameTranslated: string | null;
   ordinal: number;
 };
 
@@ -991,15 +1001,20 @@ async function loadMediaChildren(pool: Pool | PoolClient, ids: number[]) {
   const tags = await pool.query<{
     media_id: number;
     name: string;
+    name_translated: string | null;
     ordinal: number;
   }>(
-    `SELECT media_id, name, ordinal FROM media_hashtags
+    `SELECT media_id, name, name_translated, ordinal FROM media_hashtags
      WHERE media_id = ANY($1::int[]) ORDER BY ordinal`,
     [ids],
   );
   for (const row of tags.rows) {
     const list = hashtagsByItem.get(row.media_id) ?? [];
-    list.push({ name: row.name, ordinal: row.ordinal });
+    list.push({
+      name: row.name,
+      nameTranslated: row.name_translated,
+      ordinal: row.ordinal,
+    });
     hashtagsByItem.set(row.media_id, list);
   }
   return { partnersByItem, hashtagsByItem };
@@ -1022,10 +1037,14 @@ function mapSaved(
     authorUsername: (row.author_username as string | null) ?? null,
     fbid: (row.fbid as string | null) ?? null,
     authorName: (row.author_name as string | null) ?? null,
+    authorNameRomanized: (row.author_name_romanized as string | null) ?? null,
     authorUrl: (row.author_url as string | null) ?? null,
     sponsored: Boolean(row.sponsored),
     caption: (row.caption as string | null) ?? null,
+    captionTranslated: (row.caption_translated as string | null) ?? null,
     title: (row.title as string | null) ?? null,
+    titleTranslated: (row.title_translated as string | null) ?? null,
+    translatedLang: (row.translated_lang as string | null) ?? null,
     savedAt: (row.saved_at as Date | null)?.toISOString() ?? null,
     firstSeenImportId: Number(row.first_seen_import_id),
     lastSeenImportId: Number(row.last_seen_import_id),
@@ -1060,10 +1079,14 @@ function mapLiked(
     authorUsername: (row.author_username as string | null) ?? null,
     fbid: (row.fbid as string | null) ?? null,
     authorName: (row.author_name as string | null) ?? null,
+    authorNameRomanized: (row.author_name_romanized as string | null) ?? null,
     authorUrl: (row.author_url as string | null) ?? null,
     sponsored: Boolean(row.sponsored),
     caption: (row.caption as string | null) ?? null,
+    captionTranslated: (row.caption_translated as string | null) ?? null,
     title: (row.title as string | null) ?? null,
+    titleTranslated: (row.title_translated as string | null) ?? null,
+    translatedLang: (row.translated_lang as string | null) ?? null,
     likedAt: (row.liked_at as Date | null)?.toISOString() ?? null,
     source: String(row.source) as "liked_posts" | "story_likes",
     firstSeenImportId: Number(row.first_seen_import_id),

@@ -22,4 +22,9 @@ describe("parseLibraryJobTarget", () => {
       kind: "all-configured",
     });
   });
+
+  it("does not treat translate/romanize as reindex targets", () => {
+    expect(parseLibraryJobTarget("translate")).toBeNull();
+    expect(parseLibraryJobTarget("romanize")).toBeNull();
+  });
 });

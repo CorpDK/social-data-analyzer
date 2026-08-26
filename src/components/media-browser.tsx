@@ -14,6 +14,11 @@ import type {
   EmbeddingProvider,
   SearchProviderInfoDto,
 } from "@/lib/search/status-dto";
+import {
+  formatAuthorName,
+  formatHashtagLabel,
+  formatPartnerLabel,
+} from "@/lib/browse-display";
 
 type Library = "saves" | "likes";
 
@@ -23,10 +28,31 @@ type MediaRow = {
   shortcode: string | null;
   mediaType: string;
   authorUsername: string | null;
+  authorName?: string | null;
+  authorNameRomanized?: string | null;
+  authorUrl?: string | null;
+  fbid?: string | null;
+  sponsored?: boolean;
+  caption?: string | null;
+  captionTranslated?: string | null;
+  title?: string | null;
+  titleTranslated?: string | null;
   savedAt?: string | null;
   likedAt?: string | null;
   collections?: string[];
   source?: string;
+  brandPartners?: Array<{
+    username: string;
+    name: string | null;
+    url: string | null;
+    nameRomanized: string | null;
+    ordinal: number;
+  }>;
+  hashtags?: Array<{
+    name: string;
+    nameTranslated: string | null;
+    ordinal: number;
+  }>;
   membership: {
     saved: boolean;
     liked: boolean;
@@ -287,7 +313,7 @@ export function MediaBrowser({
   const isRefreshing = pending || loading;
   const oppositeRoute = isSaves ? "/likes" : "/saves";
   const oppositeLabel = isSaves ? "Liked" : "Saved";
-  const extraColumnCount = isSaves ? 1 : 1;
+  const extraColumnCount = 2;
 
   return (
     <div className="space-y-6">
@@ -479,11 +505,12 @@ export function MediaBrowser({
             data && isRefreshing ? "opacity-60" : "opacity-100"
           }`}
         >
-          <table className="w-full min-w-[800px] text-left text-sm">
+          <table className="w-full min-w-[960px] text-left text-sm">
             <thead className="text-xs uppercase tracking-[0.12em] text-[var(--muted)]">
               <tr>
                 <th className="px-4 py-3 font-medium">Creator</th>
                 <th className="px-4 py-3 font-medium">Type</th>
+                <th className="px-4 py-3 font-medium">Content</th>
                 <th className="px-4 py-3 font-medium">
                   {isSaves ? "Saved" : "Liked"}
                 </th>
@@ -499,22 +526,112 @@ export function MediaBrowser({
                 const overlaps = isSaves
                   ? item.membership.liked
                   : item.membership.saved;
+                const displayName = formatAuthorName(item);
+                const tags = item.hashtags ?? [];
+                const partners = item.brandPartners ?? [];
                 return (
                   <tr key={item.id} className="border-t border-[var(--line)]/80">
-                    <td className="px-4 py-3 font-medium">
-                      {item.authorUsername ? (
-                        <Link
-                          href={`${route}?author=${encodeURIComponent(item.authorUsername)}`}
-                          className="hover:text-[var(--accent)]"
-                        >
-                          @{item.authorUsername}
-                        </Link>
-                      ) : (
-                        <span className="text-[var(--muted)]">unknown</span>
-                      )}
+                    <td className="px-4 py-3">
+                      <div className="flex flex-col gap-0.5">
+                        {displayName ? (
+                          <span className="font-medium">{displayName}</span>
+                        ) : null}
+                        {item.authorUsername ? (
+                          <Link
+                            href={`${route}?author=${encodeURIComponent(item.authorUsername)}`}
+                            className="font-medium hover:text-[var(--accent)]"
+                          >
+                            @{item.authorUsername}
+                          </Link>
+                        ) : displayName ? null : (
+                          <span className="text-[var(--muted)]">unknown</span>
+                        )}
+                        {item.authorUrl ? (
+                          <a
+                            href={item.authorUrl}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="text-xs text-[var(--accent)] hover:underline"
+                          >
+                            {item.authorUrl.replace(/^https?:\/\//, "")}
+                          </a>
+                        ) : null}
+                      </div>
                     </td>
                     <td className="px-4 py-3 capitalize text-[var(--muted)]">
                       {item.mediaType}
+                    </td>
+                    <td className="px-4 py-3">
+                      <div className="flex max-w-md flex-col gap-1">
+                        {item.title ? (
+                          <p className="font-medium text-[var(--ink)]">
+                            {item.title}
+                            {item.titleTranslated ? (
+                              <span className="mt-0.5 block text-xs font-normal text-[var(--muted)]">
+                                {item.titleTranslated}
+                              </span>
+                            ) : null}
+                          </p>
+                        ) : null}
+                        {item.caption ? (
+                          <p className="line-clamp-3 text-[var(--muted)]">
+                            {item.caption}
+                            {item.captionTranslated ? (
+                              <span className="mt-0.5 block text-xs">
+                                {item.captionTranslated}
+                              </span>
+                            ) : null}
+                          </p>
+                        ) : null}
+                        {tags.length > 0 ? (
+                          <div className="flex flex-wrap gap-1">
+                            {tags.map((tag) => (
+                              <span
+                                key={`${tag.name}-${tag.ordinal ?? 0}`}
+                                className="rounded-full bg-[var(--chip)] px-2 py-0.5 text-xs"
+                              >
+                                {formatHashtagLabel(tag)}
+                              </span>
+                            ))}
+                          </div>
+                        ) : null}
+                        {item.sponsored || partners.length > 0 ? (
+                          <p className="text-xs text-[var(--muted)]">
+                            {item.sponsored ? "Sponsored" : "Partners"}
+                            {partners.length > 0 ? " · " : ""}
+                            {partners.map((partner, index) => (
+                              <span key={partner.username}>
+                                {index > 0 ? ", " : ""}
+                                {partner.url ? (
+                                  <a
+                                    href={partner.url}
+                                    target="_blank"
+                                    rel="noreferrer"
+                                    className="text-[var(--accent)] hover:underline"
+                                  >
+                                    {formatPartnerLabel(partner)}
+                                  </a>
+                                ) : (
+                                  formatPartnerLabel(partner)
+                                )}
+                              </span>
+                            ))}
+                          </p>
+                        ) : null}
+                        {item.fbid ? (
+                          <p className="font-mono text-[11px] text-[var(--muted)]">
+                            fbid {item.fbid}
+                          </p>
+                        ) : null}
+                        {!item.title &&
+                        !item.caption &&
+                        tags.length === 0 &&
+                        !item.sponsored &&
+                        partners.length === 0 &&
+                        !item.fbid ? (
+                          <span className="text-[var(--muted)]">—</span>
+                        ) : null}
+                      </div>
                     </td>
                     <td className="px-4 py-3 text-[var(--muted)]">
                       {formatDate(isSaves ? item.savedAt : item.likedAt)}

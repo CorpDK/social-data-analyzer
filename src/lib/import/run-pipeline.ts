@@ -118,14 +118,21 @@ async function finishSuccessfulImport(args: {
           ? " No liked items needed embedding."
           : "";
 
+    const { enqueueExportFieldJobs } = await import("../search/jobs");
+    const exportFieldJobs = await enqueueExportFieldJobs();
+    const exportFieldMessage =
+      exportFieldJobs.length > 0
+        ? ` Queued ${exportFieldJobs.map((job) => job.target).join(" + ")}.`
+        : "";
+
     const likesSummary =
       liked.length > 0
         ? ` Likes: ${likesResult.added} new, ${likesResult.updated} updated, ${likesResult.skipped} unchanged.`
         : "";
 
     const message = isDuplicate
-      ? `Same file as import #${priorId}. Refreshed metadata for ${result.updated} saves (${result.skipped} unchanged).${likesSummary} ${embeddingMessage}${likesEmbeddingMessage}`
-      : `Imported ${result.added} new saves, updated ${result.updated}, unchanged ${result.skipped}.${likesSummary} ${embeddingMessage}${likesEmbeddingMessage}`;
+      ? `Same file as import #${priorId}. Refreshed metadata for ${result.updated} saves (${result.skipped} unchanged).${likesSummary} ${embeddingMessage}${likesEmbeddingMessage}${exportFieldMessage}`
+      : `Imported ${result.added} new saves, updated ${result.updated}, unchanged ${result.skipped}.${likesSummary} ${embeddingMessage}${likesEmbeddingMessage}${exportFieldMessage}`;
 
     await emitProgress(options?.onProgress, {
       phase: "completed",

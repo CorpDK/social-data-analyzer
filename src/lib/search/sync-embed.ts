@@ -173,11 +173,49 @@ export async function storeEmbeddingsChunked(
   search: SearchIndex,
   options?: {
     resume?: boolean;
+    /**
+     * Re-embed these rows in place (translation refresh). Skips resume skip-set
+     * and cross-library projection so changed sidecar text is not reused.
+     * No-ops when the destination vec table is missing or the wrong width.
+     */
+    regenerate?: boolean;
     onChunk?: (processed: number, total: number) => void | Promise<void>;
     shouldCancel?: () => boolean;
   },
 ) {
   const total = rows.length;
+  if (options?.regenerate) {
+    if (
+      (await search.vectorTableDimensions(library, index)) !==
+      config.profile.dimensions
+    ) {
+      return;
+    }
+    let processed = 0;
+    await options.onChunk?.(processed, total);
+    if (library === "saves") {
+      for (const chunk of chunkRows(rows as SavesSearchRow[])) {
+        throwIfCancelled(options.shouldCancel);
+        const generated = await generateSavesEmbeddingsChunk(chunk, config);
+        throwIfCancelled(options.shouldCancel);
+        await search.writeEmbeddingChunk(library, index, generated, "upsert");
+        processed += chunk.length;
+        await options.onChunk?.(processed, total);
+        await yieldToEventLoop();
+      }
+    } else {
+      for (const chunk of chunkRows(rows as LikesSearchRow[])) {
+        throwIfCancelled(options.shouldCancel);
+        const generated = await generateLikesEmbeddingsChunk(chunk, config);
+        throwIfCancelled(options.shouldCancel);
+        await search.writeEmbeddingChunk(library, index, generated, "upsert");
+        processed += chunk.length;
+        await options.onChunk?.(processed, total);
+        await yieldToEventLoop();
+      }
+    }
+    return;
+  }
   const wantResume = Boolean(options?.resume) && !replace;
   // The caller's resume hint (job.processed > 0) is never trusted on its own:
   // the vec table itself decides whether a resume is possible.

@@ -23,6 +23,7 @@
     "soak:scale": "pnpm exec tsx scripts/soak-scale.ts",
     "migrate:engine": "pnpm exec tsx scripts/migrate-engine.ts",
     "reindex": "pnpm exec tsx scripts/reindex-search.ts",
+    "enrich": "pnpm exec tsx scripts/enrich-text.ts",
     "embedding-worker": "node --max-old-space-size=2048 ./node_modules/tsx/dist/cli.mjs scripts/embedding-worker.ts"
   },
   "dependencies": {
@@ -36,6 +37,7 @@
     "react": "19.2.4",
     "react-dom": "19.2.4",
     "sqlite-vec": "^0.1.9",
+    "transliteration": "^2.6.1",
     "yauzl": "^3.4.0"
   },
   "devDependencies": {

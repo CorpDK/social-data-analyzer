@@ -53,6 +53,11 @@ import {
   type EmbeddingJobState,
   type EmbeddingJobTarget,
 } from "./jobs-records";
+import {
+  isEnrichmentJobTarget,
+  runEnrichmentJob,
+  type EnrichmentJobTarget,
+} from "../text/jobs";
 
 export {
   classifyWorkerExit,
@@ -343,6 +348,52 @@ export async function enqueueFtsBackfillJob(): Promise<EmbeddingJobRecord | null
   return (await getEmbeddingJob(job.id)) ?? job;
 }
 
+async function insertPendingEnrichmentJob(
+  target: EnrichmentJobTarget,
+): Promise<EmbeddingJobRecord> {
+  const storage = await getStorage();
+  const pending =
+    target === "translate"
+      ? await storage.catalog.listTranslationCandidates()
+      : await storage.catalog.listRomanizationCandidates();
+  const job = await storage.jobs.createEmbeddingJob({
+    target,
+    total: pending.length,
+    message:
+      target === "translate"
+        ? "Queued caption/title/hashtag translation"
+        : "Queued owner/partner name romanization",
+  });
+  publishJobEvent(SEARCH_STATUS_CHANNEL, true);
+  return job;
+}
+
+export async function enqueueEnrichmentJob(
+  target: EnrichmentJobTarget,
+): Promise<EmbeddingJobRecord | null> {
+  if (isEngineSwitchRunning()) return null;
+  await ensureJobRunner();
+  if (await getOpenJobForTarget(target)) return null;
+  const storage = await getStorage();
+  const pending =
+    target === "translate"
+      ? await storage.catalog.listTranslationCandidates()
+      : await storage.catalog.listRomanizationCandidates();
+  if (pending.length === 0) return null;
+  const job = await insertPendingEnrichmentJob(target);
+  void pumpQueue();
+  return (await getEmbeddingJob(job.id)) ?? job;
+}
+
+export async function enqueueExportFieldJobs(): Promise<EmbeddingJobRecord[]> {
+  const jobs: EmbeddingJobRecord[] = [];
+  const romanize = await enqueueEnrichmentJob("romanize");
+  const translate = await enqueueEnrichmentJob("translate");
+  if (romanize) jobs.push(romanize);
+  if (translate) jobs.push(translate);
+  return jobs;
+}
+
 async function libraryItemCount(library: SearchLibrary): Promise<number> {
   const search = (await getStorage()).search;
   return library === "saves"
@@ -379,6 +430,25 @@ async function runEmbeddingJobInline(
   const cancel = () => shouldCancel(jobId);
   const job = await getEmbeddingJob(jobId);
   const resume = Boolean(job && job.processed > 0);
+
+  if (isEnrichmentJobTarget(target)) {
+    const result = await runEnrichmentJob({
+      target,
+      shouldCancel: cancel,
+      onProgress,
+    });
+    clearJobProgressThrottle(jobId);
+    await updateJob(jobId, {
+      state: "completed",
+      phase: "done",
+      processed: result.processed,
+      total: Math.max(result.processed, job?.total ?? result.processed),
+      currentProvider: null,
+      message: result.message,
+      finished: true,
+    });
+    return;
+  }
 
   const parsed = parseLibraryJobTarget(target);
 
@@ -440,6 +510,7 @@ async function runEmbeddingJobInline(
 }
 
 async function jobTargetBlockReason(target: EmbeddingJobTarget): Promise<string | null> {
+  if (isEnrichmentJobTarget(target)) return null;
   const parsed = parseLibraryJobTarget(target);
   if (!parsed) return `Unknown reindex target "${target}"`;
   if (parsed.kind === "all-configured") {

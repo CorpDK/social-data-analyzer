@@ -21,6 +21,10 @@ import {
   installSqliteConnectionForTests,
 } from "./index";
 import type { Storage } from "./ports";
+import {
+  fillRomanizations,
+  fillTranslations,
+} from "../text/fill";
 
 type ContractContext = {
   storage: Storage;
@@ -296,7 +300,9 @@ function registerStorageContracts(backend: ContractBackend) {
           ordinal: 0,
         },
       ]);
-      expect(noodle?.hashtags).toEqual([{ name: "noodles", ordinal: 0 }]);
+      expect(noodle?.hashtags).toEqual([
+        { name: "noodles", nameTranslated: null, ordinal: 0 },
+      ]);
 
       expect(byKey.get("NullFbidOne")?.fbid).toBeNull();
       expect(byKey.get("NullFbidTwo")?.fbid).toBeNull();
@@ -379,7 +385,7 @@ function registerStorageContracts(backend: ContractBackend) {
         },
       ]);
       expect(merged.get("NoodlePost")?.hashtags).toEqual([
-        { name: "noodles", ordinal: 0 },
+        { name: "noodles", nameTranslated: null, ordinal: 0 },
       ]);
       expect(merged.get("SparsePost")).toMatchObject({
         fbid: "11111111111111111",
@@ -417,6 +423,96 @@ function registerStorageContracts(backend: ContractBackend) {
       expect(captionHits.hits.map((hit) => hit.id)).toContain(noodleId);
       expect(hashtagHits.hits.map((hit) => hit.id)).toContain(noodleId);
       expect(partnerHits.hits.map((hit) => hit.id)).toContain(noodleId);
+    });
+
+    it("catalog: fills translated/romanized sidecars without overwriting originals and refreshes FTS", async () => {
+      const { storage } = context;
+      const seeded = await seedExportFields(storage);
+      await storage.catalog.applyParsedItems(seeded.importId, [
+        {
+          mediaKey: "KanjiCaption",
+          href: "https://www.instagram.com/p/KanjiCaption/",
+          shortcode: "KanjiCaption",
+          mediaType: "post",
+          authorUsername: "chef.lee",
+          authorName: "李宏毅",
+          caption: "自制面条今晚",
+          title: "周日料理",
+          hashtags: [{ name: "面条", ordinal: 0 }],
+          brandPartners: [
+            {
+              username: "misobrand",
+              name: "味噌会社",
+              url: "https://miso.example",
+              ordinal: 0,
+            },
+          ],
+          savedAt: new Date("2026-01-09T00:00:00.000Z"),
+          collections: [],
+        },
+      ]);
+
+      const romanized = await fillRomanizations(storage);
+      expect(romanized.filled).toBeGreaterThan(0);
+
+      const translated = await fillTranslations(storage, async (text) => {
+        if (text === "自制面条今晚") return "Homemade noodles tonight";
+        if (text === "周日料理") return "Sunday cooking";
+        if (text === "面条") return "noodles";
+        return `en:${text}`;
+      });
+      expect(translated.filled).toBeGreaterThan(0);
+
+      const listed = await storage.catalog.listSaves({
+        page: 1,
+        pageSize: 20,
+      });
+      const byKey = new Map(listed.items.map((item) => [item.mediaKey, item]));
+      const noodle = byKey.get("NoodlePost");
+      const kanji = byKey.get("KanjiCaption");
+      expect(noodle?.authorName).toBe("李宏毅");
+      expect(noodle?.authorNameRomanized).toBe("李宏毅 [Li Hongyi]");
+      expect(noodle?.caption).toBe("Homemade noodles tonight");
+      expect(kanji?.caption).toBe("自制面条今晚");
+      expect(kanji?.captionTranslated).toBe("Homemade noodles tonight");
+      expect(kanji?.title).toBe("周日料理");
+      expect(kanji?.titleTranslated).toBe("Sunday cooking");
+      expect(kanji?.translatedLang).toBe("en");
+      expect(kanji?.hashtags).toEqual([
+        { name: "面条", nameTranslated: "noodles", ordinal: 0 },
+      ]);
+      expect(kanji?.brandPartners[0]?.name).toBe("味噌会社");
+      expect(kanji?.brandPartners[0]?.nameRomanized).toMatch(/^味噌会社 \[/);
+
+      await storage.catalog.applyExportFieldSidecars({
+        mediaId: kanji!.id,
+        captionTranslated: "should not overwrite",
+        titleTranslated: "should not overwrite",
+        authorNameRomanized: "should not overwrite",
+      });
+      const after = await storage.catalog.listSaves({
+        page: 1,
+        pageSize: 20,
+      });
+      const kanjiAfter = after.items.find((item) => item.mediaKey === "KanjiCaption");
+      expect(kanjiAfter?.captionTranslated).toBe("Homemade noodles tonight");
+      expect(kanjiAfter?.titleTranslated).toBe("Sunday cooking");
+      expect(kanjiAfter?.authorNameRomanized).toBe(kanji?.authorNameRomanized);
+
+      const translatedHits = await storage.search.searchFts(
+        "saves",
+        "Sunday",
+        10,
+      );
+      const hashtagHits = await storage.search.searchFts("saves", "noodles", 10);
+      const romanizedHits = await storage.search.searchFts(
+        "saves",
+        "Hongyi",
+        10,
+      );
+      expect(translatedHits.hits.map((hit) => hit.id)).toContain(kanji?.id);
+      expect(hashtagHits.hits.map((hit) => hit.id)).toContain(kanji?.id);
+      expect(romanizedHits.hits.map((hit) => hit.id)).toContain(noodle?.id);
     });
 
     it("search: keeps FTS and normalized vector ranking equivalent", async () => {

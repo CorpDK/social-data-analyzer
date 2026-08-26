@@ -301,12 +301,25 @@ export function createPostgresSearchIndex(pool: Pool): SearchIndex {
         shortcode: string | null;
         media_key: string;
         media_type: string;
+        author_name: string | null;
+        author_name_romanized: string | null;
+        caption: string | null;
+        caption_translated: string | null;
+        title: string | null;
+        title_translated: string | null;
         collections: string[];
+        brand_partners: string;
+        hashtags: string;
+        hashtags_translated: string;
       }>(
         `SELECT m.id, m.author_username, m.shortcode, m.media_key,
-           m.media_type,
+           m.media_type, m.author_name, m.author_name_romanized,
+           m.caption, m.caption_translated, m.title, m.title_translated,
            coalesce(array_agg(ic.collection_name)
-             FILTER (WHERE ic.collection_name IS NOT NULL), '{}') AS collections
+             FILTER (WHERE ic.collection_name IS NOT NULL), '{}') AS collections,
+           coalesce((SELECT string_agg(username, ' ') FROM media_brand_partners WHERE media_id = m.id), '') AS brand_partners,
+           coalesce((SELECT string_agg(name, ' ') FROM media_hashtags WHERE media_id = m.id), '') AS hashtags,
+           coalesce((SELECT string_agg(name_translated, ' ') FROM media_hashtags WHERE media_id = m.id AND name_translated IS NOT NULL), '') AS hashtags_translated
          FROM saved s JOIN media m ON m.id=s.media_id
          LEFT JOIN item_collections ic ON ic.item_id = m.id
          ${where} GROUP BY m.id`,
@@ -318,7 +331,20 @@ export function createPostgresSearchIndex(pool: Pool): SearchIndex {
         shortcode: row.shortcode,
         mediaKey: row.media_key,
         mediaType: row.media_type,
+        authorName: row.author_name,
+        authorNameRomanized: row.author_name_romanized,
+        caption: row.caption,
+        captionTranslated: row.caption_translated,
+        title: row.title,
+        titleTranslated: row.title_translated,
         collections: row.collections,
+        brandPartners: row.brand_partners
+          ? row.brand_partners.split(" ").filter(Boolean)
+          : [],
+        hashtags: row.hashtags ? row.hashtags.split(" ").filter(Boolean) : [],
+        hashtagsTranslated: row.hashtags_translated
+          ? row.hashtags_translated.split(" ").filter(Boolean)
+          : [],
       }));
     },
     allLikesSearchRows: async (itemIds) => {
@@ -330,9 +356,22 @@ export function createPostgresSearchIndex(pool: Pool): SearchIndex {
         media_key: string;
         media_type: string;
         source: string;
+        author_name: string | null;
+        author_name_romanized: string | null;
+        caption: string | null;
+        caption_translated: string | null;
+        title: string | null;
+        title_translated: string | null;
+        brand_partners: string;
+        hashtags: string;
+        hashtags_translated: string;
       }>(
         `SELECT m.id, m.author_username, m.shortcode, m.media_key,
-           m.media_type, l.source
+           m.media_type, l.source, m.author_name, m.author_name_romanized,
+           m.caption, m.caption_translated, m.title, m.title_translated,
+           coalesce((SELECT string_agg(username, ' ') FROM media_brand_partners WHERE media_id = m.id), '') AS brand_partners,
+           coalesce((SELECT string_agg(name, ' ') FROM media_hashtags WHERE media_id = m.id), '') AS hashtags,
+           coalesce((SELECT string_agg(name_translated, ' ') FROM media_hashtags WHERE media_id = m.id AND name_translated IS NOT NULL), '') AS hashtags_translated
          FROM liked l JOIN media m ON m.id=l.media_id
          ${itemIds ? "WHERE m.id = ANY($1::int[])" : ""}`,
         itemIds ? [itemIds] : [],
@@ -344,6 +383,19 @@ export function createPostgresSearchIndex(pool: Pool): SearchIndex {
         mediaKey: row.media_key,
         mediaType: row.media_type,
         source: row.source,
+        authorName: row.author_name,
+        authorNameRomanized: row.author_name_romanized,
+        caption: row.caption,
+        captionTranslated: row.caption_translated,
+        title: row.title,
+        titleTranslated: row.title_translated,
+        brandPartners: row.brand_partners
+          ? row.brand_partners.split(" ").filter(Boolean)
+          : [],
+        hashtags: row.hashtags ? row.hashtags.split(" ").filter(Boolean) : [],
+        hashtagsTranslated: row.hashtags_translated
+          ? row.hashtags_translated.split(" ").filter(Boolean)
+          : [],
       }));
     },
     searchFts: async (library, query, limit = 200) => {

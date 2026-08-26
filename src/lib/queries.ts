@@ -21,10 +21,14 @@ const mediaSelection = {
   authorUsername: media.authorUsername,
   fbid: media.fbid,
   authorName: media.authorName,
+  authorNameRomanized: media.authorNameRomanized,
   authorUrl: media.authorUrl,
   sponsored: media.sponsored,
   caption: media.caption,
+  captionTranslated: media.captionTranslated,
   title: media.title,
+  titleTranslated: media.titleTranslated,
+  translatedLang: media.translatedLang,
   createdAt: media.createdAt,
   updatedAt: media.updatedAt,
 };
@@ -39,6 +43,7 @@ type MediaBrandPartnerView = {
 
 type MediaHashtagView = {
   name: string;
+  nameTranslated: string | null;
   ordinal: number;
 };
 
@@ -77,7 +82,11 @@ function loadMediaChildren(ids: number[]) {
     .all();
   for (const row of tagRows) {
     const list = hashtagsByItem.get(row.mediaId) ?? [];
-    list.push({ name: row.name, ordinal: row.ordinal });
+    list.push({
+      name: row.name,
+      nameTranslated: row.nameTranslated,
+      ordinal: row.ordinal,
+    });
     hashtagsByItem.set(row.mediaId, list);
   }
   return { partnersByItem, hashtagsByItem };
