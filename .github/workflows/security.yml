@@ -1,0 +1,37 @@
+# Security Baseline (W-0001) caller stub.
+# Rendered per repo by security-baseline pipelines/scripts/onboard.sh.
+# Edit only the `with:` block; the rollout script rewrites the `uses:` line
+# when the central pin moves.
+name: security
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  # Event-driven only (no schedule, decided 2026-11-18). workflow_dispatch
+  # runs a full-history TruffleHog scan on demand.
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: security-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  security:
+    uses: CorpDK/pipelines/.github/workflows/security-scan.yml@edf9305cab466728ba5509130cf295c20346092d # v0.1.2
+    permissions:
+      contents: read # scan jobs check out this repo
+      pull-requests: write # comment job upserts one sticky PR comment
+    with:
+      # Phase 1 (report-only): both false. Phase 2 flips them per wave.
+      enforce-vulns: false
+      enforce-secrets: false
+      image-scan: "off"
+      # Optional:
+      # dockerfiles: |
+      #   services/api/Dockerfile:.
+      # skip-dirs: vendor,testdata
+      # image-scan: "off"
+      # trivy: false          # TruffleHog only
